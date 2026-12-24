@@ -73,6 +73,13 @@ class PlayerSelectionTests(unittest.TestCase):
             self.assertIn(b"Connection failed", response.data)
             self.assertEqual(self.client.post("/next", data={"player_id": "first"}).status_code, 503)
 
+    def test_cover_url_uses_musicgame_proxy(self):
+        client = LyrionClient(Settings("http://localhost:9000/jsonrpc.js", None, 10))
+        self.assertEqual(
+            client.cover_url({"coverid": "833bed84"}),
+            "/cover/833bed84/cover.jpg",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,8 +6,9 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
-from flask import Flask, render_template_string, request
+from flask import Flask, Response, render_template_string, request
 
 
 DEFAULT_LMS_URL = "http://localhost:9000/jsonrpc.js"
@@ -107,8 +108,21 @@ class LyrionClient:
         self.request([player_id, ["playlist", "play", track["url"]]])
 
     def cover_url(self, track: Dict[str, Any]) -> str:
+        return f"/cover/{track.get('coverid', '')}/cover.jpg"
+
+    def cover_image(self, cover_id: str) -> tuple[bytes, str]:
         base_url = self.settings.lms_url.rsplit("/", 1)[0]
-        return f"{base_url}/music/{track.get('coverid', '')}/cover.jpg"
+        request = urllib.request.Request(
+            f"{base_url}/music/{quote(cover_id, safe='')}/cover.jpg",
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.settings.request_timeout
+            ) as response:
+                return response.read(), response.headers.get_content_type()
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as error:
+            raise RuntimeError(f"Unable to load album cover: {error}") from error
 
 
 def _valid_track(track: Dict[str, Any]) -> bool:
@@ -159,33 +173,73 @@ PAGE = """
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101322">
   <title>{{ title }} · MusicGame</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --bg: #101322;
+      --surface: rgba(28, 32, 53, .88);
+      --surface-raised: #252a46;
+      --border: rgba(255, 255, 255, .1);
+      --text: #f8f8ff;
+      --muted: #a7abc5;
+      --accent: #a78bfa;
+      --accent-strong: #7c3aed;
+      --accent-soft: rgba(167, 139, 250, .14);
+    }
     * { box-sizing: border-box; }
-    body { background: #111827; color: #f9fafb; margin: 0; min-height: 100vh; overflow-x: hidden; }
-    main { display: grid; min-height: 100svh; place-items: center; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
-    .card { background: #1f2937; border: 1px solid #374151; border-radius: 1rem; max-width: 42rem; padding: clamp(1.25rem, 5vw, 2rem); text-align: center; width: 100%; }
-    h1 { font-size: clamp(2rem, 12vw, 4rem); line-height: 1.1; margin: 0 0 1rem; overflow-wrap: anywhere; }
-    p { color: #d1d5db; font-size: clamp(1rem, 4vw, 1.15rem); line-height: 1.5; }
-    form { margin-top: 1.5rem; }
-    label, select { display: block; margin: 0 auto .75rem; max-width: 22rem; text-align: left; width: 100%; }
-    label { color: #d1d5db; font-weight: 700; }
-    select { background: #111827; border: 1px solid #4b5563; border-radius: .6rem; color: #f9fafb; font-size: 1.05rem; min-height: 3.25rem; padding: .75rem; }
-    button { background: #8b5cf6; border: 0; border-radius: .6rem; color: white; cursor: pointer; font-size: 1.15rem; font-weight: 700; min-height: 3.25rem; padding: .85rem 1.5rem; width: min(100%, 22rem); }
-    button:hover { background: #7c3aed; } button:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 3px; }
-    a { color: #c4b5fd; }
-    table { border-collapse: collapse; margin: 1.5rem auto; table-layout: fixed; text-align: left; width: 100%; }
-    th, td { border-bottom: 1px solid #374151; overflow-wrap: anywhere; padding: .8rem; vertical-align: top; } th { color: #c4b5fd; width: 35%; }
-    img { border-radius: .5rem; height: auto; max-height: 20rem; max-width: 100%; object-fit: cover; }
-    .error { color: #fca5a5; }
+    body { background: var(--bg); color: var(--text); margin: 0; min-height: 100vh; overflow-x: hidden; }
+    body::before { background: radial-gradient(circle at 15% 10%, rgba(124, 58, 237, .28), transparent 32rem), radial-gradient(circle at 90% 85%, rgba(37, 99, 235, .16), transparent 28rem); content: ""; inset: 0; pointer-events: none; position: fixed; z-index: -1; }
+    main { margin: 0 auto; max-width: 48rem; min-height: 100svh; padding: 1.5rem max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+    .site-header { align-items: center; display: flex; justify-content: space-between; margin-bottom: clamp(2.5rem, 9vw, 5rem); }
+    .brand { align-items: center; color: var(--text); display: inline-flex; font-size: 1rem; font-weight: 800; gap: .7rem; letter-spacing: -.02em; text-decoration: none; }
+    .brand-mark { align-items: center; background: linear-gradient(135deg, #c4b5fd, #7c3aed); border-radius: .8rem; box-shadow: 0 .5rem 1.5rem rgba(124, 58, 237, .3); display: inline-flex; height: 2.5rem; justify-content: center; width: 2.5rem; }
+    .brand-mark svg { height: 1.35rem; width: 1.35rem; }
+    .eyebrow { color: var(--muted); font-size: .68rem; font-weight: 800; letter-spacing: .16em; }
+    .card { backdrop-filter: blur(1.2rem); background: var(--surface); border: 1px solid var(--border); border-radius: 1.5rem; box-shadow: 0 1.5rem 5rem rgba(0, 0, 0, .22); padding: clamp(1.5rem, 6vw, 3rem); text-align: center; width: 100%; }
+    h1 { font-size: clamp(2.25rem, 9vw, 4.5rem); letter-spacing: -.065em; line-height: .98; margin: 0 0 1.1rem; overflow-wrap: anywhere; }
+    h2 { font-size: clamp(1.5rem, 5vw, 2rem); letter-spacing: -.04em; margin: 0; }
+    p { color: var(--muted); font-size: clamp(1rem, 3vw, 1.1rem); line-height: 1.6; margin: .75rem 0; }
+    .lead { margin: 0 auto; max-width: 28rem; }
+    .section-label { color: var(--accent); font-size: .7rem; font-weight: 800; letter-spacing: .15em; margin: 0 0 .65rem; text-transform: uppercase; }
+    form { margin-top: 2.25rem; }
+    .field { margin: 0 auto 1.1rem; max-width: 28rem; text-align: left; }
+    label { color: var(--muted); display: block; font-size: .78rem; font-weight: 800; letter-spacing: .04em; margin: 0 0 .45rem; text-transform: uppercase; }
+    select { appearance: none; background: var(--surface-raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23a7abc5' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 1rem center; border: 1px solid var(--border); border-radius: .8rem; color: var(--text); font: inherit; font-size: 1rem; min-height: 3.4rem; padding: .75rem 2.75rem .75rem 1rem; width: 100%; }
+    select:focus { border-color: var(--accent); box-shadow: 0 0 0 .2rem var(--accent-soft); outline: none; }
+    button { background: linear-gradient(135deg, #a78bfa, #7c3aed); border: 0; border-radius: .8rem; box-shadow: 0 .7rem 1.5rem rgba(124, 58, 237, .25); color: white; cursor: pointer; font: inherit; font-size: 1rem; font-weight: 800; min-height: 3.4rem; padding: .85rem 1.5rem; transition: box-shadow .2s, transform .2s; width: min(100%, 28rem); }
+    button:hover { box-shadow: 0 1rem 2rem rgba(124, 58, 237, .4); transform: translateY(-2px); }
+    button:focus-visible { outline: 3px solid #ddd6fe; outline-offset: 3px; }
+    a { color: var(--accent); }
+    .back-link { display: inline-block; font-size: .9rem; font-weight: 700; margin-top: 1.5rem; text-decoration: none; }
+    .back-link:hover { color: var(--text); }
+    .status-pill { background: var(--accent-soft); border: 1px solid rgba(167, 139, 250, .25); border-radius: 99rem; color: #ddd6fe; display: inline-flex; font-size: .72rem; font-weight: 800; letter-spacing: .1em; margin-bottom: 1.4rem; padding: .45rem .8rem; text-transform: uppercase; }
+    .status-pill::before { background: #86efac; border-radius: 50%; content: ""; height: .45rem; margin: .2rem .45rem 0 0; width: .45rem; }
+    .details { border-collapse: collapse; margin: 1.75rem 0; table-layout: fixed; text-align: left; width: 100%; }
+    .details th, .details td { border-bottom: 1px solid var(--border); overflow-wrap: anywhere; padding: .85rem 0; vertical-align: top; }
+    .details th { color: var(--muted); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; width: 30%; }
+    .details td { font-weight: 700; }
+    .cover { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 1rem; display: block; margin: 1.5rem auto 2rem; max-height: 24rem; max-width: 100%; object-fit: cover; padding: .35rem; }
+    .error { background: rgba(248, 113, 113, .1); border: 1px solid rgba(248, 113, 113, .25); border-radius: .75rem; color: #fecaca; padding: .8rem 1rem; }
     @media (max-width: 30rem) {
-      .card { border-radius: .75rem; }
-      th, td { padding: .65rem .45rem; }
+      .site-header { margin-bottom: 2.5rem; }
+      .eyebrow { display: none; }
+      .card { border-radius: 1.1rem; }
+      .details th, .details td { padding: .7rem .35rem; }
     }
   </style>
 </head>
-<body><main><section class="card">
+<body><main>
+<header class="site-header">
+  <a class="brand" href="/" aria-label="MusicGame home">
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>
+    <span>MusicGame</span>
+  </a>
+  <span class="eyebrow">Lyrion edition</span>
+</header>
+<section class="card">
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {{ content|safe }}
 </section></main></body>
@@ -193,51 +247,56 @@ PAGE = """
 """
 
 REVEAL_PAGE = """
-<h1>Answer</h1><p>{{ playlist_name }}</p><table>
+<span class="status-pill">Round complete</span>
+<h1>The answer</h1><p>{{ playlist_name }}</p><table class="details">
   <tr><th>Title</th><td>{{ track.title or "Unknown" }}</td></tr>
   <tr><th>Artist</th><td>{{ track.artist or "Unknown" }}</td></tr>
   <tr><th>Album</th><td>{{ track.album or "Unknown" }}</td></tr>
   <tr><th>Year</th><td>{{ track.year or "Unknown" }}</td></tr>
 </table>
-<img src="{{ cover_url }}" alt="Album cover">
+<img class="cover" src="{{ cover_url }}" alt="Album cover">
 <form action="/next" method="post">
   <input type="hidden" name="playlist_id" value="{{ playlist_id }}">
   <input type="hidden" name="player_id" value="{{ player_id }}">
-  <button type="submit">Play next song</button>
+  <button type="submit">Play another song</button>
 </form>
-<p><a href="/">Change player or song collection</a></p>
+<a class="back-link" href="/">Change player or song collection</a>
 """
 
 INDEX_PAGE = """
-<h1>MusicGame</h1>
-<p>Play a song and let everyone guess the title, artist, and year.</p>
+<p class="section-label">Ready when you are</p>
+<h1>Start a round</h1>
+<p class="lead">Play a song and let everyone guess the title, artist, and year.</p>
 <form action="/next" method="post">
-  <label for="player">Player</label>
-  <select id="player" name="player_id" required>
-    {% if not players %}<option value="">No players available</option>{% endif %}
-    {% for player in players %}
-      <option value="{{ player.id }}"{% if player.id == default_player_id %} selected{% endif %}>{{ player.name }}</option>
-    {% endfor %}
-  </select>
-  <label for="playlist">Song collection</label>
-  <select id="playlist" name="playlist_id">
-    <option value="">All songs</option>
-    {% for playlist in playlists %}
-      <option value="{{ playlist.id }}">{{ playlist.name }}</option>
-    {% endfor %}
-  </select>
-  <button type="submit">Play next song</button>
+  <div class="field"><label for="player">Choose a player</label>
+    <select id="player" name="player_id" required>
+      {% if not players %}<option value="">No players available</option>{% endif %}
+      {% for player in players %}
+        <option value="{{ player.id }}"{% if player.id == default_player_id %} selected{% endif %}>{{ player.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field"><label for="playlist">Song collection</label>
+    <select id="playlist" name="playlist_id">
+      <option value="">All songs</option>
+      {% for playlist in playlists %}
+        <option value="{{ playlist.id }}">{{ playlist.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit">Play first song</button>
 </form>
 """
 
 NOW_PLAYING_PAGE = """
-<h1>Now playing</h1>
+<span class="status-pill">Now playing</span>
+<h1>Make your guess</h1>
 <p>{{ playlist_name }}</p>
-<p>Make your guess, then reveal the answer.</p>
+<p class="lead">Listen closely, then reveal the answer when your team is ready.</p>
 <form action="/reveal" method="post">
   <button type="submit">Reveal answer</button>
 </form>
-<p><a href="/">Change player or song collection</a></p>
+<a class="back-link" href="/">Change player or song collection</a>
 """
 
 
@@ -315,6 +374,14 @@ def create_app(settings: Optional[Settings] = None) -> Flask:
             playlist_name=game.current_playlist_name,
         )
         return page("Answer", content)
+
+    @app.get("/cover/<cover_id>/cover.jpg")
+    def cover(cover_id: str) -> Response:
+        try:
+            image, content_type = game.client.cover_image(cover_id)
+        except RuntimeError as error:
+            return Response(str(error), status=502, content_type="text/plain")
+        return Response(image, content_type=content_type)
 
     @app.get("/health")
     def health() -> Dict[str, str]:
