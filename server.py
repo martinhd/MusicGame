@@ -65,12 +65,14 @@ class LyrionClient:
             raise RuntimeError("Lyrion Music Server returned an invalid response")
         return result
 
-    def player_id(self) -> Optional[str]:
-        if self.settings.player_id:
-            return self.settings.player_id
-        result = self.request(["", ["players", "status"]])
+    def players(self) -> List[Dict[str, str]]:
+        result = self.request(["", ["players", 0, 99999]])
         players = result.get("result", {}).get("players_loop", [])
-        return players[0].get("playerid") if players else None
+        return [
+            {"id": str(player["playerid"]), "name": str(player.get("name") or player["playerid"])}
+            for player in players
+            if player.get("playerid")
+        ]
 
     def titles(self) -> List[Dict[str, Any]]:
         result = self.request(["", ["titles", 0, 99999, "tags:agAlyuc"]])
@@ -128,25 +130,27 @@ class Game:
         self.lock = threading.Lock()
 
     def next_track(
-        self, playlist_id: Optional[str], playlist_name: str = "All songs"
+        self, playlist_id: Optional[str], playlist_name: str = "All songs",
+        player_id: Optional[str] = None,
     ) -> None:
         with self.lock:
+            if not player_id:
+                raise RuntimeError("No Lyrion player is configured or available")
             if playlist_id not in self.tracks_by_playlist:
-                self.player_id = self.client.player_id()
                 self.tracks_by_playlist[playlist_id] = (
                     self.client.playlist_tracks(playlist_id)
                     if playlist_id
                     else self.client.titles()
                 )
-            if not self.player_id:
-                raise RuntimeError("No Lyrion player is configured or available")
             tracks = self.tracks_by_playlist[playlist_id]
             if not tracks:
                 raise RuntimeError("No eligible tracks were found")
+            track = random.choice(tracks)
+            self.client.play(player_id, track)
+            self.player_id = player_id
             self.current_playlist_id = playlist_id
             self.current_playlist_name = playlist_name
-            self.current_track = random.choice(tracks)
-            self.client.play(self.player_id, self.current_track)
+            self.current_track = track
 
 
 PAGE = """
@@ -170,6 +174,7 @@ PAGE = """
     select { background: #111827; border: 1px solid #4b5563; border-radius: .6rem; color: #f9fafb; font-size: 1.05rem; min-height: 3.25rem; padding: .75rem; }
     button { background: #8b5cf6; border: 0; border-radius: .6rem; color: white; cursor: pointer; font-size: 1.15rem; font-weight: 700; min-height: 3.25rem; padding: .85rem 1.5rem; width: min(100%, 22rem); }
     button:hover { background: #7c3aed; } button:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 3px; }
+    a { color: #c4b5fd; }
     table { border-collapse: collapse; margin: 1.5rem auto; table-layout: fixed; text-align: left; width: 100%; }
     th, td { border-bottom: 1px solid #374151; overflow-wrap: anywhere; padding: .8rem; vertical-align: top; } th { color: #c4b5fd; width: 35%; }
     img { border-radius: .5rem; height: auto; max-height: 20rem; max-width: 100%; object-fit: cover; }
@@ -197,14 +202,23 @@ REVEAL_PAGE = """
 <img src="{{ cover_url }}" alt="Album cover">
 <form action="/next" method="post">
   <input type="hidden" name="playlist_id" value="{{ playlist_id }}">
+  <input type="hidden" name="player_id" value="{{ player_id }}">
   <button type="submit">Play next song</button>
 </form>
+<p><a href="/">Change player or song collection</a></p>
 """
 
 INDEX_PAGE = """
 <h1>MusicGame</h1>
 <p>Play a song and let everyone guess the title, artist, and year.</p>
 <form action="/next" method="post">
+  <label for="player">Player</label>
+  <select id="player" name="player_id" required>
+    {% if not players %}<option value="">No players available</option>{% endif %}
+    {% for player in players %}
+      <option value="{{ player.id }}"{% if player.id == default_player_id %} selected{% endif %}>{{ player.name }}</option>
+    {% endfor %}
+  </select>
   <label for="playlist">Song collection</label>
   <select id="playlist" name="playlist_id">
     <option value="">All songs</option>
@@ -223,6 +237,7 @@ NOW_PLAYING_PAGE = """
 <form action="/reveal" method="post">
   <button type="submit">Reveal answer</button>
 </form>
+<p><a href="/">Change player or song collection</a></p>
 """
 
 
@@ -237,15 +252,31 @@ def create_app(settings: Optional[Settings] = None) -> Flask:
     def index() -> str:
         try:
             playlists = game.client.playlists()
+            players = game.client.players()
         except RuntimeError as error:
             return page("Error", "<h1>Music server unavailable</h1>", str(error)), 503
-        content = render_template_string(INDEX_PAGE, playlists=playlists)
+        content = render_template_string(
+            INDEX_PAGE, playlists=playlists, players=players,
+            default_player_id=game.client.settings.player_id,
+        )
         return page("Ready", content)
 
     @app.post("/next")
     def next_song() -> str:
         playlist_id = request.form.get("playlist_id") or None
+        player_id = request.form.get("player_id") or None
         playlist_name = "All songs"
+        try:
+            players = game.client.players()
+        except RuntimeError as error:
+            return page("Error", "<h1>Music server unavailable</h1>", str(error)), 503
+        if not player_id:
+            player_id = game.client.settings.player_id or (players[0]["id"] if players else None)
+        if not player_id or not any(player["id"] == player_id for player in players):
+            return page(
+                "Error", "<h1>Player unavailable</h1>",
+                "The selected player is not available",
+            ), 400
         if playlist_id:
             try:
                 playlist = next(
@@ -262,7 +293,7 @@ def create_app(settings: Optional[Settings] = None) -> Flask:
                 return page("Error", "<h1>Playlist unavailable</h1>", message), 400
             playlist_name = playlist["name"]
         try:
-            game.next_track(playlist_id, playlist_name)
+            game.next_track(playlist_id, playlist_name, player_id)
         except RuntimeError as error:
             return page("Error", "<h1>Music server unavailable</h1>", str(error)), 503
         content = render_template_string(
@@ -280,6 +311,7 @@ def create_app(settings: Optional[Settings] = None) -> Flask:
             track=track,
             cover_url=game.client.cover_url(track),
             playlist_id=game.current_playlist_id or "",
+            player_id=game.player_id or "",
             playlist_name=game.current_playlist_name,
         )
         return page("Answer", content)

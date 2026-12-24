@@ -1,0 +1,8 @@
+services:
+  hitster:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: musicgame
+    container_name: hitster
+    network_mode: host

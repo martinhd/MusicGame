@@ -21,6 +21,10 @@ songs. **All songs** is selected by default and uses the complete eligible
 library. Playlist tracks are loaded and cached the first time that playlist
 is used.
 
+Choose the Lyrion player on the start page. If `LMS_PLAYER_ID` matches an
+available player, it is selected by default; otherwise the first player is
+selected. Subsequent songs use the same player.
+
 ## Export the complete song list
 
 The exporter includes every indexed song, including songs excluded from the
@@ -35,6 +39,14 @@ The exporter defaults to the configured Lyrion server. Set `LMS_URL` or use
 standard output.
 
 ## Run with Docker
+
+Build and start it directly with Docker Compose:
+
+```powershell
+docker compose up --build -d
+```
+
+The Compose setup builds the local `Dockerfile`. For a manual Docker build:
 
 ```powershell
 docker build -t musicgame .
