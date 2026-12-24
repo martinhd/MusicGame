@@ -1,23 +1,18 @@
-# Use the official Python image from the Docker Hub
-FROM python:3.9-slim
+FROM python:3.12-slim
 
-# Set the working directory in the container
 WORKDIR /app
 
-# Copy the requirements.txt file into the container
 COPY requirements.txt .
-
-# Install the dependencies
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy the rest of the application code into the container
+RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
 COPY . .
 
-# Expose the port the app runs on
 EXPOSE 8050
-
-# Define environment variable
 ENV PYTHONUNBUFFERED=1
 
-# Run the application
+RUN useradd --create-home appuser
+USER appuser
+
+HEALTHCHECK --interval=30s --timeout=3s CMD python -c \
+  "import urllib.request; urllib.request.urlopen('http://localhost:8050/health')"
+
 CMD ["python", "server.py"]
