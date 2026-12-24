@@ -38,6 +38,24 @@ The exporter defaults to the configured Lyrion server. Set `LMS_URL` or use
 `--lms-url` to target another server. Use `--output -` to write CSV to
 standard output.
 
+## Remove playlist metadata lines
+
+To remove M3U metadata lines beginning with `#`, write the cleaned playlist
+to standard output or a separate file:
+
+```powershell
+python utils\remove_hash_lines.py chits.m3u --output cleaned.m3u
+```
+
+## Shuffle playlist lines
+
+To randomly reorder every line in a playlist, write the result to standard
+output or a separate file:
+
+```powershell
+python utils\shuffle_lines.py cleaned.m3u --output shuffled.m3u
+```
+
 ## Run with Docker
 
 Build and start it directly with Docker Compose:
